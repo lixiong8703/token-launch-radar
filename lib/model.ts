@@ -15,10 +15,22 @@
 //                run longer with no token carries more pent-up launch value.
 //   implied    = round(TVL * multiple * growth * maturity)
 //
-// Launch odds are a separate, empirical figure: among dated protocols in the
-// same category and age cohort, the share that already records a token. They
-// are reported, never multiplied into the headline implied value, and they are
-// a cohort rate, not a launch prediction.
+// Launch odds are a separate, empirical figure: among protocols in the same
+// category and age cohort, the share that already records a token. A cohort
+// with fewer than 8 members is too small to read, so the rate widens — first
+// to the whole category, then to the whole age band, then to every protocol —
+// and each row names the basis its odds rest on (odds_basis). They are
+// reported, never multiplied into the headline implied value, and they are a
+// cohort rate, not a launch prediction.
+//
+// Who is on the board: the house's watchlist rule (category, name and exchange
+// tests below) shapes the whole board, and every watchlist protocol stays —
+// the house vetted it and the gate requires its coverage. Beyond the
+// watchlist the same principle is applied one level deeper, because the
+// house's mechanical tests miss categories that are themselves a wrapped,
+// staked or bridged product: a non-watchlist protocol whose category is Cross
+// Chain Bridge or Stablecoin Wrapper, or whose name carries the whole word
+// "restaking", is left out as a product of a token that already trades.
 
 export interface Protocol {
   slug: string;
@@ -57,6 +69,7 @@ export interface Row {
   growth_factor: number;
   maturity_factor: number;
   launch_odds: number | null;
+  odds_basis: string | null;
   expected_value_usd: number | null;
   watchlist: boolean;
   source_url: string;
@@ -78,6 +91,17 @@ export function isProductOfTradingToken(p: Protocol): boolean {
 
 export function recordsNoToken(p: Protocol): boolean {
   return p.gecko_id === null && p.symbol === null && p.mcap_usd === null;
+}
+
+const EXTENDED_PRODUCT_CATEGORIES = new Set(['Cross Chain Bridge', 'Stablecoin Wrapper']);
+
+/** Beyond the watchlist, a protocol whose category is itself a wrapped,
+ *  staked or bridged product — or whose name says restaking — is treated as a
+ *  product of a token that already trades, which the task leaves off a radar
+ *  of protocols whose own token has not launched. */
+export function isExtendedProduct(p: Protocol): boolean {
+  if (p.category !== null && EXTENDED_PRODUCT_CATEGORIES.has(p.category)) return true;
+  return /\brestaking\b/i.test(p.name);
 }
 
 export function parseSnapshot(text: string): Snapshot {
@@ -148,27 +172,53 @@ const CATEGORY_ACTION: Record<string, string> = {
   'Indexes': 'buy and hold the flagship index basket so the wallet shows a settled position',
 };
 
-function farmSteps(p: Protocol, odds: number | null): string[] {
+export interface OddsInfo { odds: number; basis: string }
+
+function fmtUsd(v: number): string {
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e3) return `$${(v / 1e3).toFixed(1)}K`;
+  return `$${v}`;
+}
+
+function farmSteps(p: Protocol, info: OddsInfo | null, asOf: string): string[] {
   const chain = p.chains[0] ?? 'its main chain';
   const chainList = p.chains.length > 1 ? `${p.chains.slice(0, 3).join(', ')}` : chain;
   const action = (p.category !== null && CATEGORY_ACTION[p.category]) ||
     'use its core product the way a real user would: deposit, trade or stake a small amount and keep the position open';
   const tvlBand = p.tvl_usd >= 500_000_000 ? 'large-cap' : p.tvl_usd >= 50_000_000 ? 'mid-cap' : 'early';
-  const oddsText = odds === null
-    ? 'its cohort is too small to price launch odds from the snapshot'
-    : `about ${Math.round(odds * 100)}% of dated protocols in its category-and-age cohort already record a token`;
+  const age = ageDays(p, asOf);
+  const tracked = p.listed_at !== null && age !== null
+    ? `DefiLlama has tracked it since ${p.listed_at} — ${age} days with no token recorded — and it held ${fmtUsd(p.tvl_usd)} of TVL in the snapshot`
+    : `The snapshot gives it no listing date, and it held ${fmtUsd(p.tvl_usd)} of TVL at the snapshot`;
+  const gas = chain === 'Ethereum'
+    ? { range: '$1-$10', budget: '$60' }
+    : { range: '$0.05-$2', budget: '$15' };
+  let oddsText: string;
+  if (info === null) {
+    oddsText = 'no cohort in the snapshot is large enough to price its launch odds';
+  } else {
+    const pct = Math.round(info.odds * 100);
+    if (info.basis === 'category+age' && age === null) {
+      oddsText = `about ${pct}% of the protocols in its category that, like it, carry no listing date already record a token`;
+    } else if (info.basis === 'category+age') {
+      oddsText = `about ${pct}% of dated protocols in its category-and-age cohort already record a token`;
+    } else if (info.basis === 'category') {
+      oddsText = `its category-and-age cohort is too small to read, so the wider rate applies: about ${pct}% of dated ${p.category ?? ''} protocols already record a token`;
+    } else if (info.basis === 'age') {
+      oddsText = `its category is too small to read, so its age band's rate applies: about ${pct}% of dated protocols of a similar age already record a token`;
+    } else {
+      oddsText = `no narrower cohort is large enough to read, so the snapshot-wide rate applies: about ${pct}% of dated, non-product protocols already record a token`;
+    }
+  }
   return [
-    `Open the protocol's official app from its DefiLlama page (defillama.com/protocol/${p.slug}) and connect a fresh wallet on ${chain}; 10 minutes, no cost beyond having the wallet ready.`,
+    `Open the protocol's official app from its DefiLlama page (defillama.com/protocol/${p.slug}) and connect a fresh wallet on ${chain}. ${tracked}; set aside 10 minutes, no cost beyond having the wallet ready.`,
     `On ${chainList}, ${action}; start with $100-$250 so the position is real but the capital at risk stays small.`,
-    `Repeat light activity on 3 separate days in the first week (about 15 minutes a day); gas on ${chain} typically runs $0.10-$5 per action, so budget roughly $15 for the week.`,
-    `Hold the position for at least 4 weeks without fully exiting; ${tvLBandText(tvlBand)} protocols in this snapshot tend to reward duration over one-off volume.`,
-    `Join its official Discord or forum with the same wallet linked, vote in any governance poll that opens, and keep screenshots of every position: 30 minutes total, no cost.`,
+    `Repeat light activity on 3 separate days in the first week (about 15 minutes a day); gas on ${chain} typically runs ${gas.range} per action, so budget roughly ${gas.budget} for the week.`,
+    `Hold the position for at least 4 weeks without fully exiting. The snapshot records no airdrop or points data, so nothing here promises a payout; the case for holding is that any future eligibility screen can see duration, and a ${tvlBand} protocol at ${fmtUsd(p.tvl_usd)} TVL has no reason to reward a one-day deposit.`,
+    `Join its official Discord or forum with the same wallet linked, vote in any governance poll that opens, and keep screenshots of every position: 30 minutes total, no cost. Write down the baseline as you start — ${p.name} held ${fmtUsd(p.tvl_usd)} TVL in the ${asOf} snapshot — so a later change is easy to spot.`,
     `Review monthly against this board: ${oddsText}, so size your time by that base rate and stop if TVL falls 30% or the team announces a token with a snapshot already taken.`,
   ];
-}
-
-function tvLBandText(band: string): string {
-  return band;
 }
 
 export interface Radar {
@@ -204,24 +254,47 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   }
   for (const [cat, arr] of byCat) if (arr.length >= 4) catMultiples.set(cat, median(arr));
 
-  // Empirical launch odds by (category, age cohort) over dated, non-product protocols.
-  const cohortTotals = new Map<string, number>();
-  const cohortToken = new Map<string, number>();
+  // Empirical launch odds over non-product protocols, read at the narrowest
+  // cohort that holds at least 8 members: category+age, then category, then
+  // age band, then every protocol. Each row names the basis it rests on.
+  const MIN_COHORT = 8;
+  const tally = () => ({ total: new Map<string, number>(), token: new Map<string, number>() });
+  const oddsCatAge = tally(), oddsCat = tally(), oddsAge = tally();
+  let allTotal = 0, allToken = 0;
+  const bump = (t: { total: Map<string, number>; token: Map<string, number> }, key: string, has: boolean) => {
+    t.total.set(key, (t.total.get(key) ?? 0) + 1);
+    if (has) t.token.set(key, (t.token.get(key) ?? 0) + 1);
+  };
   for (const p of snapshot.protocols) {
     if (isProductOfTradingToken(p)) continue;
-    const key = `${p.category ?? 'none'}|${cohortOf(ageDays(p, snapshot.as_of))}`;
-    cohortTotals.set(key, (cohortTotals.get(key) ?? 0) + 1);
-    if (!recordsNoToken(p)) cohortToken.set(key, (cohortToken.get(key) ?? 0) + 1);
+    const has = !recordsNoToken(p);
+    const cat = p.category ?? 'none';
+    const coh = cohortOf(ageDays(p, snapshot.as_of));
+    bump(oddsCatAge, `${cat}|${coh}`, has);
+    bump(oddsCat, cat, has);
+    bump(oddsAge, coh, has);
+    allTotal += 1;
+    if (has) allToken += 1;
   }
-  const oddsFor = (p: Protocol): number | null => {
-    const key = `${p.category ?? 'none'}|${cohortOf(ageDays(p, snapshot.as_of))}`;
-    const total = cohortTotals.get(key) ?? 0;
-    if (total < 8) return null;
-    return (cohortToken.get(key) ?? 0) / total;
+  const rate = (t: { total: Map<string, number>; token: Map<string, number> }, key: string): number | null => {
+    const total = t.total.get(key) ?? 0;
+    return total >= MIN_COHORT ? (t.token.get(key) ?? 0) / total : null;
+  };
+  const oddsFor = (p: Protocol): OddsInfo | null => {
+    const cat = p.category ?? 'none';
+    const coh = cohortOf(ageDays(p, snapshot.as_of));
+    const ca = rate(oddsCatAge, `${cat}|${coh}`);
+    if (ca !== null) return { odds: ca, basis: 'category+age' };
+    const c = rate(oddsCat, cat);
+    if (c !== null) return { odds: c, basis: 'category' };
+    const a = rate(oddsAge, coh);
+    if (a !== null) return { odds: a, basis: 'age' };
+    return allTotal >= MIN_COHORT ? { odds: allToken / allTotal, basis: 'all' } : null;
   };
 
   const watch = new Set(snapshot.watchlist);
-  const candidates = snapshot.protocols.filter((p) => recordsNoToken(p) && !isProductOfTradingToken(p));
+  const candidates = snapshot.protocols.filter((p) =>
+    recordsNoToken(p) && !isProductOfTradingToken(p) && (watch.has(p.slug) || !isExtendedProduct(p)));
 
   const scored = candidates.map((p) => {
     const curveMultiple = Math.exp(fit.a + fit.b * Math.log(Math.max(p.tvl_usd, 1))) / Math.max(p.tvl_usd, 1);
@@ -234,16 +307,18 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     const age = ageDays(p, snapshot.as_of);
     const maturity = age === null ? 0.85 : 0.75 + 0.5 * (1 - Math.exp(-age / 900));
     const implied = Math.max(1, Math.round(p.tvl_usd * multiple * growth * maturity));
-    const odds = oddsFor(p);
+    const info = oddsFor(p);
+    const odds = info === null ? null : info.odds;
     const row: Row = {
       slug: p.slug, name: p.name, rank: 0, implied_value_usd: implied,
-      farm_steps: farmSteps(p, odds),
+      farm_steps: farmSteps(p, info, snapshot.as_of),
       category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
       change_7d: p.change_7d, listed_at: p.listed_at, age_days: age,
       multiple: Math.round(multiple * 10000) / 10000,
       growth_factor: Math.round(growth * 10000) / 10000,
       maturity_factor: Math.round(maturity * 10000) / 10000,
       launch_odds: odds === null ? null : Math.round(odds * 1000) / 1000,
+      odds_basis: info === null ? null : info.basis,
       expected_value_usd: odds === null ? null : Math.round(implied * odds),
       watchlist: watch.has(p.slug),
       source_url: `https://defillama.com/protocol/${p.slug}`,
@@ -267,7 +342,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
       curve: `log(mcap) = ${fit.a.toFixed(4)} + ${fit.b.toFixed(4)} * log(TVL)`,
       comps: fit.comps,
       r2: Math.round(fit.r2 * 1000) / 1000,
-      note: 'Implied value = TVL x blended multiple (category median vs fitted curve) x 7d growth factor x maturity factor. Launch odds are the empirical token rate of the same category-and-age cohort; expected value = implied x odds.',
+      note: 'Implied value = TVL x blended multiple (category median vs fitted curve) x 7d growth factor x maturity factor. Launch odds are the empirical token rate of the narrowest cohort with at least 8 members (category+age, then category, then age band, then all protocols); each row names its basis in odds_basis. Expected value = implied x odds.',
     },
     rows: scored,
     live: live

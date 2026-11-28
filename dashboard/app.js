@@ -34,7 +34,9 @@
     'category median market-cap/TVL with a curve fitted on the snapshot\'s own ' + R.model.comps +
     ' live-token protocols: <code>' + esc(R.model.curve) + '</code> (R² ' + R.model.r2 + '). ' +
     'Growth clamps the 7-day TVL change to 0.70–1.60; maturity rises with the days a protocol has run with no token. ' +
-    'Launch odds are the empirical token rate of the same category-and-age cohort — a base rate, not a launch date.';
+    'Launch odds are the empirical token rate of the protocol\'s category-and-age cohort, widening to its category, ' +
+    'its age band, then every protocol when a cohort holds fewer than 8 — a base rate, not a launch date. ' +
+    'Beyond the watchlist, products of a token that already trades (a cross-chain bridge, a wrapped stablecoin, a restaking of a staked asset) are left out, as the watchlist rule itself leaves out their kin.';
   $('asof').textContent = R.as_of;
 
   // Filter option lists, built from the data itself.
@@ -118,7 +120,8 @@
       '<div class="cell"><b>' + r.multiple.toFixed(3) + '×</b><span>blended multiple</span></div>' +
       '<div class="cell"><b>' + r.growth_factor.toFixed(2) + '×</b><span>growth factor</span></div>' +
       '<div class="cell"><b>' + r.maturity_factor.toFixed(2) + '×</b><span>maturity factor</span></div>' +
-      '<div class="cell"><b>' + pct(r.launch_odds, 0) + '</b><span>cohort launch odds</span></div>' +
+      '<div class="cell"><b>' + pct(r.launch_odds, 0) + '</b><span>launch odds · ' +
+      ({ 'category+age': 'same category + age', 'category': 'category-wide', 'age': 'age band', 'all': 'all protocols' }[r.odds_basis] || 'cohort') + '</span></div>' +
       '<div class="cell"><b>' + money(r.expected_value_usd) + '</b><span>expected value</span></div>' +
       '<div class="cell"><b>' + (r.change_7d === null ? '—' : r.change_7d.toFixed(1) + '%') + '</b><span>TVL change 7d</span></div>' +
       '</div>' +
@@ -130,7 +133,7 @@
       r.multiple.toFixed(3) + ' × growth ' + r.growth_factor.toFixed(2) + ' × maturity ' + r.maturity_factor.toFixed(2) +
       ' = ' + money(r.implied_value_usd) + '. The multiple blends the ' + esc(r.category || '') +
       ' category median with the fitted curve <span class="src">' + esc(R.model.curve) + '</span>. ' +
-      'Expected value multiplies by the cohort launch odds; it is a base rate over similar protocols, not a promise.</p>';
+      'Expected value multiplies by its launch odds; it is a base rate over similar protocols, not a promise.</p>';
     $('back').addEventListener('click', function () {
       d.hidden = true;
       if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
@@ -139,6 +142,16 @@
     if (history.replaceState) history.replaceState(null, '', '#detail=' + r.slug);
     d.scrollIntoView();
   }
+
+  // Shareable views: ?q=&chain=&cat=&sort=&watch=1 presets the controls.
+  try {
+    var params = new URLSearchParams(location.search);
+    if (params.get('q')) $('q').value = params.get('q');
+    if (params.get('chain')) $('chain').value = params.get('chain');
+    if (params.get('cat')) $('cat').value = params.get('cat');
+    if (params.get('sort')) $('sort').value = params.get('sort');
+    if (params.get('watch')) $('watch').checked = true;
+  } catch (e) { /* no query string: board defaults apply */ }
 
   ['q', 'chain', 'cat', 'sort', 'watch'].forEach(function (id) {
     $(id).addEventListener('input', render);
