@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark">◉</div>
+    <div>
+      <h1>Token Launch Radar</h1>
+      <p class="sub">Pre-token protocols ranked by implied launch value · model <b>cohort-curve v1</b></p>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+</header>
+
+<section class="model" id="model"></section>
+
+<section class="controls">
+  <input id="q" type="search" placeholder="Search protocol, category, chain…" aria-label="Search">
+  <select id="chain" aria-label="Chain filter"><option value="">All chains</option></select>
+  <select id="cat" aria-label="Category filter"><option value="">All categories</option></select>
+  <select id="sort" aria-label="Sort">
+    <option value="rank">Sort: Implied value</option>
+    <option value="tvl">Sort: TVL</option>
+    <option value="change">Sort: 7d change</option>
+    <option value="odds">Sort: Launch odds</option>
+    <option value="age">Sort: Age (oldest first)</option>
+  </select>
+  <label class="chk"><input id="watch" type="checkbox"> Watchlist only (40)</label>
+  <span class="count" id="count"></span>
+</section>
+
+<main>
+  <table id="board">
+    <thead><tr>
+      <th>#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+      <th class="num">TVL</th><th class="num">7d</th><th class="num">Multiple</th>
+      <th class="num">Implied value</th><th class="num">Launch odds</th><th class="num">Expected</th><th></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="empty" id="empty" hidden>No protocol matches this filter. Clear the search or pick another chain or category.</p>
+</main>
+
+<section id="detail" hidden></section>
+
+<footer>
+  <p>Data: sealed DefiLlama snapshot (api.llama.fi/protocols) as of <span id="asof"></span>. “Records no token” is what the snapshot shows — it is not proof a protocol has no token. Implied value is this board's own model claim, not a prediction that a token will launch. Farm plans carry indicative costs; gas and prices move.</p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

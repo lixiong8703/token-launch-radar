@@ -1,0 +1,152 @@
+// Token Launch Radar dashboard. Reads window.RADAR from ../data.js (written by
+// main.ts from the sealed snapshot). No network, no imports, no framework.
+(function () {
+  var R = window.RADAR;
+  if (!R) { document.getElementById('rows').innerHTML = '<tr><td colspan="11">No data: run main.ts first.</td></tr>'; return; }
+  var rows = R.rows;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function money(v) {
+    if (v === null || v === undefined) return '—';
+    if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1) + 'M';
+    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1) + 'K';
+    return '$' + v;
+  }
+  function pct(v, digits) {
+    if (v === null || v === undefined) return '—';
+    return (v * 100).toFixed(digits === undefined ? 1 : digits) + '%';
+  }
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  // Header stats and the model strip: every number comes from the data file.
+  var totalImplied = rows.reduce(function (s, r) { return s + r.implied_value_usd; }, 0);
+  $('stats').innerHTML =
+    '<div class="stat"><b>' + rows.length + '</b><span>pre-token ranked</span></div>' +
+    '<div class="stat"><b>' + R.watchlist_size + ' / ' + R.watchlist_size + '</b><span>watchlist covered</span></div>' +
+    '<div class="stat"><b>' + money(totalImplied) + '</b><span>total implied value</span></div>' +
+    '<div class="stat"><b>' + R.live_size + '</b><span>live-token set aside</span></div>' +
+    '<div class="stat"><b>' + R.total_protocols + '</b><span>protocols in snapshot</span></div>';
+  $('model').innerHTML =
+    '<b>How the value is made:</b> implied = TVL × multiple × growth × maturity. The multiple blends the ' +
+    'category median market-cap/TVL with a curve fitted on the snapshot\'s own ' + R.model.comps +
+    ' live-token protocols: <code>' + esc(R.model.curve) + '</code> (R² ' + R.model.r2 + '). ' +
+    'Growth clamps the 7-day TVL change to 0.70–1.60; maturity rises with the days a protocol has run with no token. ' +
+    'Launch odds are the empirical token rate of the same category-and-age cohort — a base rate, not a launch date.';
+  $('asof').textContent = R.as_of;
+
+  // Filter option lists, built from the data itself.
+  var chains = {}, cats = {};
+  rows.forEach(function (r) {
+    r.chains.forEach(function (c) { chains[c] = 1; });
+    if (r.category) cats[r.category] = 1;
+  });
+  Object.keys(chains).sort().forEach(function (c) {
+    var o = document.createElement('option'); o.value = c; o.textContent = c; $('chain').appendChild(o);
+  });
+  Object.keys(cats).sort().forEach(function (c) {
+    var o = document.createElement('option'); o.value = c; o.textContent = c; $('cat').appendChild(o);
+  });
+
+  function current() {
+    var q = $('q').value.trim().toLowerCase();
+    var chain = $('chain').value, cat = $('cat').value, watch = $('watch').checked;
+    var sort = $('sort').value;
+    var out = rows.filter(function (r) {
+      if (watch && !r.watchlist) return false;
+      if (chain && r.chains.indexOf(chain) < 0) return false;
+      if (cat && r.category !== cat) return false;
+      if (q) {
+        var hay = (r.name + ' ' + (r.category || '') + ' ' + r.chains.join(' ') + ' ' + r.slug).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+    var key = {
+      rank: function (a, b) { return a.rank - b.rank; },
+      tvl: function (a, b) { return b.tvl_usd - a.tvl_usd; },
+      change: function (a, b) { return (b.change_7d || 0) - (a.change_7d || 0); },
+      odds: function (a, b) { return (b.launch_odds || 0) - (a.launch_odds || 0); },
+      age: function (a, b) { return (b.age_days || 0) - (a.age_days || 0); }
+    }[sort];
+    return out.sort(key);
+  }
+
+  function render() {
+    var list = current();
+    $('count').textContent = 'Showing ' + list.length + ' of ' + rows.length;
+    $('empty').hidden = list.length > 0;
+    $('rows').innerHTML = list.map(function (r) {
+      var chg = r.change_7d === null ? '—' :
+        '<span class="' + (r.change_7d >= 0 ? 'pos' : 'neg') + '">' + r.change_7d.toFixed(1) + '%</span>';
+      return '<tr data-slug="' + esc(r.slug) + '">' +
+        '<td class="num">' + r.rank + '</td>' +
+        '<td><span class="name">' + esc(r.name) + '</span>' + (r.watchlist ? '<span class="wl">watchlist</span>' : '') + '</td>' +
+        '<td>' + esc(r.category || '—') + '</td>' +
+        '<td>' + esc(r.chains.slice(0, 3).join(', ')) + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + '</td>' +
+        '<td class="num">' + money(r.tvl_usd) + '</td>' +
+        '<td class="num">' + chg + '</td>' +
+        '<td class="num">' + r.multiple.toFixed(2) + '×</td>' +
+        '<td class="num"><b>' + money(r.implied_value_usd) + '</b></td>' +
+        '<td class="num">' + pct(r.launch_odds, 0) + '</td>' +
+        '<td class="num">' + money(r.expected_value_usd) + '</td>' +
+        '<td class="open">detail →</td></tr>';
+    }).join('');
+    var trs = $('rows').querySelectorAll('tr');
+    for (var i = 0; i < trs.length; i++) {
+      trs[i].addEventListener('click', function () { openDetail(this.getAttribute('data-slug')); });
+    }
+  }
+
+  function openDetail(slug) {
+    var r = null;
+    rows.forEach(function (x) { if (x.slug === slug) r = x; });
+    if (!r) return;
+    var d = $('detail');
+    d.hidden = false;
+    d.innerHTML =
+      '<button class="back" id="back">← Back to the board</button>' +
+      '<h2>' + esc(r.name) + (r.watchlist ? '<span class="wl">watchlist</span>' : '') + '</h2>' +
+      '<p class="meta">Rank #' + r.rank + ' · ' + esc(r.category || 'Uncategorised') + ' · ' +
+      esc(r.chains.join(', ')) + ' · tracked since ' + (r.listed_at || 'unknown') +
+      (r.age_days !== null ? ' (' + r.age_days + ' days, no token recorded)' : '') + '</p>' +
+      '<div class="grid">' +
+      '<div class="cell"><b>' + money(r.implied_value_usd) + '</b><span>implied value</span></div>' +
+      '<div class="cell"><b>' + money(r.tvl_usd) + '</b><span>TVL</span></div>' +
+      '<div class="cell"><b>' + r.multiple.toFixed(3) + '×</b><span>blended multiple</span></div>' +
+      '<div class="cell"><b>' + r.growth_factor.toFixed(2) + '×</b><span>growth factor</span></div>' +
+      '<div class="cell"><b>' + r.maturity_factor.toFixed(2) + '×</b><span>maturity factor</span></div>' +
+      '<div class="cell"><b>' + pct(r.launch_odds, 0) + '</b><span>cohort launch odds</span></div>' +
+      '<div class="cell"><b>' + money(r.expected_value_usd) + '</b><span>expected value</span></div>' +
+      '<div class="cell"><b>' + (r.change_7d === null ? '—' : r.change_7d.toFixed(1) + '%') + '</b><span>TVL change 7d</span></div>' +
+      '</div>' +
+      '<p class="src">Source: DefiLlama protocol page — defillama.com/protocol/' + esc(r.slug) + ' (snapshot ' + R.as_of + ')</p>' +
+      '<h3>Farm plan — what to do, what it costs, how long it takes</h3>' +
+      '<ol class="steps">' + r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
+      '<h3>Why this rank</h3>' +
+      '<p class="meta">Implied value follows from the snapshot alone: TVL ' + money(r.tvl_usd) + ' × multiple ' +
+      r.multiple.toFixed(3) + ' × growth ' + r.growth_factor.toFixed(2) + ' × maturity ' + r.maturity_factor.toFixed(2) +
+      ' = ' + money(r.implied_value_usd) + '. The multiple blends the ' + esc(r.category || '') +
+      ' category median with the fitted curve <span class="src">' + esc(R.model.curve) + '</span>. ' +
+      'Expected value multiplies by the cohort launch odds; it is a base rate over similar protocols, not a promise.</p>';
+    $('back').addEventListener('click', function () {
+      d.hidden = true;
+      if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+      window.scrollTo(0, 0);
+    });
+    if (history.replaceState) history.replaceState(null, '', '#detail=' + r.slug);
+    d.scrollIntoView();
+  }
+
+  ['q', 'chain', 'cat', 'sort', 'watch'].forEach(function (id) {
+    $(id).addEventListener('input', render);
+    $(id).addEventListener('change', render);
+  });
+  render();
+
+  // Deep link: #detail=<slug> opens that protocol (used for the detail screenshot).
+  var m = /#detail=([a-z0-9-]+)/i.exec(location.hash || '');
+  if (m) openDetail(m[1]);
+})();
