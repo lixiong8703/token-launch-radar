@@ -31,6 +31,12 @@
 // staked or bridged product: a non-watchlist protocol whose category is Cross
 // Chain Bridge or Stablecoin Wrapper, or whose name carries the whole word
 // "restaking", is left out as a product of a token that already trades.
+//
+// Post-snapshot public-record annotations (ENTRY_NOTES / no-farm entries
+// below) are a separate, curated layer: facts established from public sources
+// after the snapshot was sealed, attached to individual rows so the board
+// does not present a stale or misleading claim as if the snapshot said it.
+// They never feed the valuation, the odds or the ranking.
 
 export interface Protocol {
   slug: string;
@@ -73,6 +79,9 @@ export interface Row {
   expected_value_usd: number | null;
   watchlist: boolean;
   source_url: string;
+  /** Post-snapshot public-record annotation for this row, or null. Curated
+   *  facts (see ENTRY_NOTES); never an input to value, odds or rank. */
+  note: string | null;
 }
 
 const EXCLUDED_CATEGORIES = new Set([
@@ -181,12 +190,50 @@ function fmtUsd(v: number): string {
   return `$${v}`;
 }
 
+/** Post-snapshot public-record annotations, keyed by slug. Each note states a
+ *  fact a reader would otherwise get wrong from the snapshot alone, with its
+ *  source and the date it was checked (2026-11-28). Watchlist rows cannot be
+ *  removed (the gate requires their coverage), so the honest fix is to label
+ *  them. Facts only: where a check was inconclusive, the note says so. */
+const ENTRY_NOTES: Record<string, string> = {
+  'lightning-network': 'Infrastructure entry, not an app: this is Bitcoin\u2019s layer-2 payment network as a DefiLlama statistics entry. It has no official app, no points programme, no governance vote and no announced token or airdrop as of the snapshot (checked 2026-11-28). The launch odds shown for this row are its cohort\u2019s base rate \u2014 the share of comparable snapshot entries that record a token \u2014 and are not a forecast for this network; treat them as not applicable here. The farm plan below is written accordingly.',
+  'mezo-earn': 'Parent token already launched: Mezo\u2019s token MEZO reached TGE on 2026-04-02 and trades on major exchanges (source: Mezo\u2019s official H1 2026 recap, mezo.org; checked 2026-11-28). This row is the snapshot\u2019s mezo-earn entry, which the snapshot records with no token of its own \u2014 but the launch this board\u2019s odds describe has, for the parent project, already happened. Treat the odds as a cohort base rate, not as a pending first launch.',
+  'noble': 'Parent token already issued: NOBLE was issued under a MiCA white paper dated 2026-01-20 for Q1 2026 auctions, and the Noble EVM L1 launched on 2026-03-18 with NOBLE as its native gas and governance token (source: The Block, 2026-01-20; checked 2026-11-28). Whether NOBLE freely trades was not verified. Treat the odds as a cohort base rate, not as evidence of a pending first launch.',
+};
+
+/** Entries whose "protocol" is network infrastructure rather than an app
+ *  with a farmable programme. For these, a generic farm script would send
+ *  the reader to an official app, a governance vote or an airdrop that does
+ *  not exist, so the plan says so instead. Keyed by slug. */
+const NO_FARM_SLUGS = new Set(['lightning-network']);
+
+function noFarmSteps(p: Protocol, info: OddsInfo | null, asOf: string): string[] {
+  const oddsPct = info === null ? null : Math.round(info.odds * 100);
+  return [
+    `Read this entry for what it is: ${p.name} is Bitcoin\u2019s layer-2 payment network, tracked by DefiLlama as a statistics entry (defillama.com/protocol/${p.slug}). It has no official app that connects a wallet for an airdrop, no points programme and no governance vote \u2014 there is no farm here in the usual sense, and no cost or time budget to set aside.`,
+    `Do not follow a generic farm script for this row: there is no position to open and no deposit an eligibility screen could record. As of the ${asOf} snapshot there is no announced ${p.name} token or airdrop; a site claiming one is not this entry\u2019s official programme.`,
+    `If you want genuine exposure, use it as the payment network it is: make real payments from a Lightning wallet, or open a small channel with about $10-$25 of BTC to learn the flow (roughly 30 minutes, one-off). That is usage of a live network, not farming a future launch.`,
+    oddsPct === null
+      ? `No cohort in the snapshot is large enough to price launch odds for this row, and none would settle the question anyway: a base rate over app protocols is not a forecast for a network like this one.`
+      : `The ${oddsPct}% launch-odds figure beside this row is the base rate of its ${info!.basis === 'age' ? 'age band' : 'cohort'} \u2014 the share of comparable snapshot entries that record a token. A base rate over app protocols says nothing about a token for the ${p.name} itself; treat it as not applicable to this entry.`,
+    `Keep no position for this row and spend no gas budget on it: $0 and zero recurring time is the right size. Revisit only if a Lightning organisation itself \u2014 not an aggregator or a fan account \u2014 announces a token, which would be a new fact, not something this board\u2019s model predicts.`,
+    `Review monthly against this board like any other row, with the bar above: it held ${fmtUsd(p.tvl_usd)} of TVL in the ${asOf} snapshot, and TVL moves do not create a farm where none exists.`,
+  ];
+}
+
 function farmSteps(p: Protocol, info: OddsInfo | null, asOf: string): string[] {
+  if (NO_FARM_SLUGS.has(p.slug)) return noFarmSteps(p, info, asOf);
   const chain = p.chains[0] ?? 'its main chain';
   const chainList = p.chains.length > 1 ? `${p.chains.slice(0, 3).join(', ')}` : chain;
   const action = (p.category !== null && CATEGORY_ACTION[p.category]) ||
     'use its core product the way a real user would: deposit, trade or stake a small amount and keep the position open';
   const tvlBand = p.tvl_usd >= 500_000_000 ? 'large-cap' : p.tvl_usd >= 50_000_000 ? 'mid-cap' : 'early';
+  // Stake sized to the protocol's scale: a position a screen could plausibly
+  // notice at a large-cap venue is wasted capital at an early one.
+  const stake = p.tvl_usd >= 500_000_000 ? '$250-$500'
+    : p.tvl_usd >= 50_000_000 ? '$100-$250'
+    : p.tvl_usd >= 5_000_000 ? '$50-$100'
+    : '$25-$50';
   const age = ageDays(p, asOf);
   const tracked = p.listed_at !== null && age !== null
     ? `DefiLlama has tracked it since ${p.listed_at} — ${age} days with no token recorded — and it held ${fmtUsd(p.tvl_usd)} of TVL in the snapshot`
@@ -213,7 +260,7 @@ function farmSteps(p: Protocol, info: OddsInfo | null, asOf: string): string[] {
   }
   return [
     `Open the protocol's official app from its DefiLlama page (defillama.com/protocol/${p.slug}) and connect a fresh wallet on ${chain}. ${tracked}; set aside 10 minutes, no cost beyond having the wallet ready.`,
-    `On ${chainList}, ${action}; start with $100-$250 so the position is real but the capital at risk stays small.`,
+    `On ${chainList}, ${action}; start with ${stake} \u2014 sized for a ${tvlBand} ${p.category ?? 'protocol'} position \u2014 so the position is real but the capital at risk stays small.`,
     `Repeat light activity on 3 separate days in the first week (about 15 minutes a day); gas on ${chain} typically runs ${gas.range} per action, so budget roughly ${gas.budget} for the week.`,
     `Hold the position for at least 4 weeks without fully exiting. The snapshot records no airdrop or points data, so nothing here promises a payout; the case for holding is that any future eligibility screen can see duration, and a ${tvlBand} protocol at ${fmtUsd(p.tvl_usd)} TVL has no reason to reward a one-day deposit.`,
     `Join its official Discord or forum with the same wallet linked, vote in any governance poll that opens, and keep screenshots of every position: 30 minutes total, no cost. Write down the baseline as you start — ${p.name} held ${fmtUsd(p.tvl_usd)} TVL in the ${asOf} snapshot — so a later change is easy to spot.`,
@@ -322,6 +369,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
       expected_value_usd: odds === null ? null : Math.round(implied * odds),
       watchlist: watch.has(p.slug),
       source_url: `https://defillama.com/protocol/${p.slug}`,
+      note: ENTRY_NOTES[p.slug] ?? null,
     };
     return row;
   });

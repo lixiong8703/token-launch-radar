@@ -26,6 +26,7 @@
   <select id="cat" aria-label="Category filter"><option value="">All categories</option></select>
   <select id="sort" aria-label="Sort">
     <option value="rank">Sort: Implied value</option>
+    <option value="expected">Sort: Expected value</option>
     <option value="tvl">Sort: TVL</option>
     <option value="change">Sort: 7d change</option>
     <option value="odds">Sort: Launch odds</option>
@@ -36,14 +37,17 @@
 </section>
 
 <main>
+  <p class="snapnote" id="snapnote"></p>
+  <div class="tablewrap">
   <table id="board">
     <thead><tr>
-      <th>#</th><th>Protocol</th><th>Category</th><th>Chains</th>
-      <th class="num">TVL</th><th class="num">7d</th><th class="num">Multiple</th>
+      <th>#</th><th>Protocol</th><th class="opt">Category</th><th class="opt">Chains</th>
+      <th class="num">TVL</th><th class="num opt">7d</th><th class="num opt">Multiple</th>
       <th class="num">Implied value</th><th class="num">Launch odds</th><th class="num">Expected</th><th></th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
+  </div>
   <p class="empty" id="empty" hidden>No protocol matches this filter. Clear the search or pick another chain or category.</p>
 </main>
 

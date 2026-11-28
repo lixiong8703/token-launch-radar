@@ -38,6 +38,7 @@
     'its age band, then every protocol when a cohort holds fewer than 8 — a base rate, not a launch date. ' +
     'Beyond the watchlist, products of a token that already trades (a cross-chain bridge, a wrapped stablecoin, a restaking of a staked asset) are left out, as the watchlist rule itself leaves out their kin.';
   $('asof').textContent = R.as_of;
+  $('snapnote').textContent = 'Snapshot ' + R.as_of + ' · not live — every figure below is as of the sealed snapshot; open a row\u2019s source page for current data.';
 
   // Filter option lists, built from the data itself.
   var chains = {}, cats = {};
@@ -68,6 +69,7 @@
     });
     var key = {
       rank: function (a, b) { return a.rank - b.rank; },
+      expected: function (a, b) { return (b.expected_value_usd || 0) - (a.expected_value_usd || 0); },
       tvl: function (a, b) { return b.tvl_usd - a.tvl_usd; },
       change: function (a, b) { return (b.change_7d || 0) - (a.change_7d || 0); },
       odds: function (a, b) { return (b.launch_odds || 0) - (a.launch_odds || 0); },
@@ -85,12 +87,12 @@
         '<span class="' + (r.change_7d >= 0 ? 'pos' : 'neg') + '">' + r.change_7d.toFixed(1) + '%</span>';
       return '<tr data-slug="' + esc(r.slug) + '">' +
         '<td class="num">' + r.rank + '</td>' +
-        '<td><span class="name">' + esc(r.name) + '</span>' + (r.watchlist ? '<span class="wl">watchlist</span>' : '') + '</td>' +
-        '<td>' + esc(r.category || '—') + '</td>' +
-        '<td>' + esc(r.chains.slice(0, 3).join(', ')) + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + '</td>' +
+        '<td><span class="name">' + esc(r.name) + '</span>' + (r.watchlist ? '<span class="wl">watchlist</span>' : '') + (r.note ? '<span class="noteflag">note</span>' : '') + '</td>' +
+        '<td class="opt">' + esc(r.category || '—') + '</td>' +
+        '<td class="opt">' + esc(r.chains.slice(0, 3).join(', ')) + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + '</td>' +
         '<td class="num">' + money(r.tvl_usd) + '</td>' +
-        '<td class="num">' + chg + '</td>' +
-        '<td class="num">' + r.multiple.toFixed(2) + '×</td>' +
+        '<td class="num opt">' + chg + '</td>' +
+        '<td class="num opt">' + r.multiple.toFixed(2) + '×</td>' +
         '<td class="num"><b>' + money(r.implied_value_usd) + '</b></td>' +
         '<td class="num">' + pct(r.launch_odds, 0) + '</td>' +
         '<td class="num">' + money(r.expected_value_usd) + '</td>' +
@@ -102,10 +104,43 @@
     }
   }
 
-  function openDetail(slug) {
+  // Navigation state: opening a row pushes a history entry, so the browser
+  // Back button returns to the board (filters and scroll position intact)
+  // and Forward reopens the row. Filter changes replace the query string in
+  // place, so a refresh or a shared link reproduces the current view.
+  var boardScrollY = 0;
+  var detailSlug = null;
+
+  function filterQuery() {
+    var p = new URLSearchParams();
+    var q = $('q').value.trim(), chain = $('chain').value, cat = $('cat').value;
+    var sort = $('sort').value, watch = $('watch').checked;
+    if (q) p.set('q', q);
+    if (chain) p.set('chain', chain);
+    if (cat) p.set('cat', cat);
+    if (sort && sort !== 'rank') p.set('sort', sort);
+    if (watch) p.set('watch', '1');
+    var s = p.toString();
+    return s ? '?' + s : '';
+  }
+  function syncUrl() {
+    if (!history.replaceState) return;
+    var hash = detailSlug ? '#detail=' + detailSlug : '';
+    history.replaceState(history.state, '', location.pathname + filterQuery() + hash);
+  }
+  function closeDetail() {
+    detailSlug = null;
+    $('detail').hidden = true;
+    syncUrl();
+    window.scrollTo(0, boardScrollY);
+  }
+
+  function openDetail(slug, fromPop) {
     var r = null;
     rows.forEach(function (x) { if (x.slug === slug) r = x; });
     if (!r) return;
+    if (!fromPop && detailSlug !== slug) boardScrollY = window.scrollY;
+    detailSlug = slug;
     var d = $('detail');
     d.hidden = false;
     d.innerHTML =
@@ -114,6 +149,7 @@
       '<p class="meta">Rank #' + r.rank + ' · ' + esc(r.category || 'Uncategorised') + ' · ' +
       esc(r.chains.join(', ')) + ' · tracked since ' + (r.listed_at || 'unknown') +
       (r.age_days !== null ? ' (' + r.age_days + ' days, no token recorded)' : '') + '</p>' +
+      (r.note ? '<p class="note"><b>Post-snapshot note:</b> ' + esc(r.note) + '</p>' : '') +
       '<div class="grid">' +
       '<div class="cell"><b>' + money(r.implied_value_usd) + '</b><span>implied value</span></div>' +
       '<div class="cell"><b>' + money(r.tvl_usd) + '</b><span>TVL</span></div>' +
@@ -135,13 +171,22 @@
       ' category median with the fitted curve <span class="src">' + esc(R.model.curve) + '</span>. ' +
       'Expected value multiplies by its launch odds; it is a base rate over similar protocols, not a promise.</p>';
     $('back').addEventListener('click', function () {
-      d.hidden = true;
-      if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
-      window.scrollTo(0, 0);
+      // If this detail view was pushed by openDetail, the browser's own Back
+      // restores the board; the popstate handler does the closing.
+      if (history.state && history.state.detail === slug) { history.back(); return; }
+      closeDetail();
     });
-    if (history.replaceState) history.replaceState(null, '', '#detail=' + r.slug);
+    if (!fromPop && history.pushState) {
+      history.pushState({ detail: slug }, '', location.pathname + filterQuery() + '#detail=' + slug);
+    }
     d.scrollIntoView();
   }
+
+  window.addEventListener('popstate', function () {
+    var m = /#detail=([a-z0-9-]+)/i.exec(location.hash || '');
+    if (m) { openDetail(m[1], true); return; }
+    if (detailSlug !== null) closeDetail();
+  });
 
   // Shareable views: ?q=&chain=&cat=&sort=&watch=1 presets the controls.
   try {
@@ -154,12 +199,13 @@
   } catch (e) { /* no query string: board defaults apply */ }
 
   ['q', 'chain', 'cat', 'sort', 'watch'].forEach(function (id) {
-    $(id).addEventListener('input', render);
-    $(id).addEventListener('change', render);
+    var onChange = function () { render(); syncUrl(); };
+    $(id).addEventListener('input', onChange);
+    $(id).addEventListener('change', onChange);
   });
   render();
 
   // Deep link: #detail=<slug> opens that protocol (used for the detail screenshot).
   var m = /#detail=([a-z0-9-]+)/i.exec(location.hash || '');
-  if (m) openDetail(m[1]);
+  if (m) openDetail(m[1], true);
 })();
