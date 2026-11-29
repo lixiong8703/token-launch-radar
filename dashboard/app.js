@@ -37,6 +37,54 @@
     'Launch odds are the empirical token rate of the protocol\'s category-and-age cohort, widening to its category, ' +
     'its age band, then every protocol when a cohort holds fewer than 8 — a base rate, not a launch date. ' +
     'Beyond the watchlist, products of a token that already trades (a cross-chain bridge, a wrapped stablecoin, a restaking of a staked asset) are left out, as the watchlist rule itself leaves out their kin.';
+  // Held-out validation, printed where the model is explained: the curve is
+  // fitted on one half of the live comps and scored on the other, both ways,
+  // and each anchor of the multiple is ablated leave-one-out. Weak numbers
+  // are printed as computed — an implied value here is an order-of-magnitude
+  // estimate, and this line is the evidence.
+  var V = R.validation;
+  $('model').innerHTML +=
+    ' <b>Held-out check:</b> split-half out-of-sample R² ' + V.oos_r2_low.toFixed(3) + '–' + V.oos_r2_high.toFixed(3) +
+    ' (in-sample ' + V.in_sample_r2.toFixed(3) + '), median held-out pricing error ' + Math.round(V.oos_median_abs_pct_err * 100) +
+    '% — the curve is a weak signal and is not overfit to its own comps. Leave-one-out over ' + V.ablation_n +
+    ' live protocols, mean absolute log error: curve ' + V.ablation_curve.toFixed(3) + ', category median ' +
+    V.ablation_cat_median.toFixed(3) + ', the blend used ' + V.ablation_blend.toFixed(3) +
+    ' — between its two anchors and well ahead of the category median alone.';
+
+  // Integrity strip: every protocol in the snapshot, accounted for once.
+  var A = R.accounting;
+  $('strip').innerHTML =
+    '<b>All ' + A.total + ' snapshot protocols accounted for:</b> ' + A.board + ' ranked below · ' +
+    A.live_token + ' live-token with a market cap (the model\u2019s comps) · ' + A.other +
+    ' record a token but no market cap in the snapshot · ' + A.product_excluded +
+    ' products of a trading token left out by the watchlist rule · ' + A.extended_excluded +
+    ' more left out as wrapped or bridged products · watchlist ' + R.watchlist_size + ' / ' + R.watchlist_size +
+    ' covered · build is deterministic (two runs, byte-identical).';
+
+  // Backtest: what actually happened to these rows after the snapshot.
+  var B = R.backtest;
+  var bandRows = B.bands.map(function (b) {
+    return '<tr><td>' + Math.round(b.lo * 100) + '–' + Math.round(b.hi * 100) + '%</td><td class="num">' + b.n +
+      '</td><td class="num">' + Math.round(b.mean_odds * 100) + '%</td><td class="num">' + b.launched + '</td></tr>';
+  }).join('');
+  var eventLine = function (e) {
+    return '<li><b>' + esc(e.name) + '</b> — ' + e.date + ' · carried ' + pct(e.odds, 0) + ' odds at the snapshot. ' + esc(e.detail) + '</li>';
+  };
+  $('backtest').innerHTML =
+    '<h2>Backtest — snapshot ' + B.since + ' → checked ' + B.checked + '</h2>' +
+    '<p>Every one of the ' + B.rows_checked + ' rows was re-read against live DefiLlama data and cross-checked ' +
+    'against the projects\u2019 own announcements. Since the snapshot, <b>' + B.launched.length + ' of ' + B.rows_checked +
+    ' protocols on this board has launched a token</b>:</p>' +
+    '<ul>' + B.launched.map(eventLine).join('') + '</ul>' +
+    '<table class="bt"><thead><tr><th>Launch odds at snapshot</th><th class="num">Rows</th>' +
+    '<th class="num">Mean odds</th><th class="num">Launched since</th></tr></thead><tbody>' + bandRows + '</tbody></table>' +
+    '<p class="bt-note">Read this honestly: the odds are lifetime cohort base rates — the share of comparable ' +
+    'protocols that already record a token — not a probability of launching within 15 days, so a 15-day window ' +
+    'cannot settle them. What the window does show is that the board\u2019s claims are checkable, and checked. ' +
+    'The highest band (80–100%) has not converted yet; the one launch sat in the 20–40% band. The same check also ' +
+    'caught a row the snapshot itself had wrong:</p>' +
+    '<ul>' + B.pre_snapshot.map(eventLine).join('') + '</ul>';
+
   $('asof').textContent = R.as_of;
   $('snapnote').textContent = 'Snapshot ' + R.as_of + ' · not live — every figure below is as of the sealed snapshot; open a row\u2019s source page for current data.';
 

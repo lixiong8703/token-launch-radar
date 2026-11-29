@@ -199,7 +199,27 @@ const ENTRY_NOTES: Record<string, string> = {
   'lightning-network': 'Infrastructure entry, not an app: this is Bitcoin\u2019s layer-2 payment network as a DefiLlama statistics entry. It has no official app, no points programme, no governance vote and no announced token or airdrop as of the snapshot (checked 2026-11-28). The launch odds shown for this row are its cohort\u2019s base rate \u2014 the share of comparable snapshot entries that record a token \u2014 and are not a forecast for this network; treat them as not applicable here. The farm plan below is written accordingly.',
   'mezo-earn': 'Parent token already launched: Mezo\u2019s token MEZO reached TGE on 2026-04-02 and trades on major exchanges (source: Mezo\u2019s official H1 2026 recap, mezo.org; checked 2026-11-28). This row is the snapshot\u2019s mezo-earn entry, which the snapshot records with no token of its own \u2014 but the launch this board\u2019s odds describe has, for the parent project, already happened. Treat the odds as a cohort base rate, not as a pending first launch.',
   'noble': 'Parent token already issued: NOBLE was issued under a MiCA white paper dated 2026-01-20 for Q1 2026 auctions, and the Noble EVM L1 launched on 2026-03-18 with NOBLE as its native gas and governance token (source: The Block, 2026-01-20; checked 2026-11-28). Whether NOBLE freely trades was not verified. Treat the odds as a cohort base rate, not as evidence of a pending first launch.',
+  'doppler-finance': 'Token already launched — before the snapshot: Doppler\u2019s XDP reached its token generation event on 2026-09-28 and trades on major exchanges, yet the sealed snapshot (as of 2026-11-14) still records this entry with no token — a lag in the snapshot itself, found by this board\u2019s post-snapshot backtest (sources: Doppler\u2019s official XDP first-month recap, blog.doppler.finance; KuCoin/Kraken/OKX listing notices, September 2026; checked 2026-11-29). The launch this row\u2019s odds and farm plan describe has already happened; both are stale for this row.',
+  'infinifi': 'Launched after the snapshot: infiniFi\u2019s INFI token generation event took place on 2026-11-17, three days after the snapshot was sealed, with 8.3% of supply distributed to Season 1\u2013 2 participants (source: infiniFi\u2019s launch release via PR Newswire, 2026-11-17; recorded by this board\u2019s backtest, checked 2026-11-29). The row is kept exactly as the snapshot recorded it; the odds shown are the cohort base rate it carried on 2026-11-14.',
+  'abstract': 'Token publicly ruled out before the snapshot: on 2026-10-06 Igloo announced that the Abstract network will shut down on 2026-12-15 and that no Abstract token will be launched (checked 2026-11-29). The launch odds on this row are its cohort\u2019s base rate and do not apply to this entry — the team itself has answered the launch question, and the answer is no.',
 };
+
+/** Post-snapshot backtest record (curated layer, like ENTRY_NOTES): what
+ *  actually happened to this board's rows after the snapshot was sealed.
+ *  Events were established from public sources on the checked date — a live
+ *  DefiLlama re-read of every board row, cross-checked against the projects'
+ *  own announcements and press coverage. A launch dated before the snapshot
+ *  is recorded as snapshot lag, never counted as a post-snapshot event. The
+ *  band table itself is computed from the board's rows on every run; only
+ *  the event facts are curated. */
+export const BACKTEST_CHECKED = '2026-11-29';
+export interface BacktestEvent { slug: string; date: string; detail: string }
+export const BACKTEST_LAUNCHED: BacktestEvent[] = [
+  { slug: 'infinifi', date: '2026-11-17', detail: 'INFI token generation event, three days after the snapshot; 8.3% of supply to Season 1\u2013 2 participants (infiniFi launch release via PR Newswire, 2026-11-17).' },
+];
+export const BACKTEST_PRE_SNAPSHOT: BacktestEvent[] = [
+  { slug: 'doppler-finance', date: '2026-09-28', detail: 'XDP token generation event predates the snapshot: the sealed snapshot still recorded no token for this row (Doppler\u2019s official XDP first-month recap; exchange listing notices, September 2026). Counted as snapshot lag, not as a post-snapshot launch.' },
+];
 
 /** Entries whose "protocol" is network infrastructure rather than an app
  *  with a farmable programme. For these, a generic farm script would send
@@ -285,6 +305,88 @@ export interface Radar {
   };
   rows: Row[];
   live: { slug: string; name: string; category: string | null; tvl_usd: number; mcap_usd: number }[];
+  /** Every protocol in the snapshot, accounted for exactly once. */
+  accounting: { total: number; board: number; live_token: number; product_excluded: number; extended_excluded: number; other: number };
+  /** Held-out validation of the valuation terms, computed on every run from
+   *  the snapshot's own live-token protocols (see validationOf). */
+  validation: {
+    comps: number;
+    in_sample_r2: number;
+    oos_r2_low: number;
+    oos_r2_high: number;
+    oos_median_abs_pct_err: number;
+    ablation_n: number;
+    ablation_curve: number;
+    ablation_cat_median: number;
+    ablation_blend: number;
+  };
+  /** Post-snapshot backtest: band table computed from the rows, event facts
+   *  curated in BACKTEST_LAUNCHED / BACKTEST_PRE_SNAPSHOT. */
+  backtest: {
+    checked: string;
+    since: string;
+    rows_checked: number;
+    launched: { slug: string; name: string; date: string; odds: number | null; detail: string }[];
+    pre_snapshot: { slug: string; name: string; date: string; odds: number | null; detail: string }[];
+    bands: { lo: number; hi: number; n: number; mean_odds: number; launched: number }[];
+  };
+}
+
+/** Held-out validation of the two anchors of the blended multiple.
+ *  Split-half: the live comps are halved by slug order, the curve is fitted
+ *  on one half and scored on the other, both ways. Ablation: for each live
+ *  protocol whose category holds at least 4 other comps, its multiple is
+ *  predicted three ways — curve alone, category median alone (itself left
+ *  out), and the geometric blend the board uses — and the mean absolute log
+ *  error of each is reported. Nothing here tunes the model; it measures it. */
+function validationOf(live: Protocol[], fit: Fit): Radar['validation'] {
+  const pts = live
+    .filter((p) => p.tvl_usd > 0 && p.mcap_usd !== null && p.mcap_usd > 0)
+    .sort((a, b) => (a.slug < b.slug ? -1 : 1));
+  const halves: [Protocol[], Protocol[]] = [[], []];
+  pts.forEach((p, i) => halves[i % 2]!.push(p));
+  const score = (f: Fit, ps: Protocol[]): { r2: number; medErr: number } => {
+    const my = ps.reduce((s, p) => s + Math.log(p.mcap_usd!), 0) / ps.length;
+    let sse = 0, sst = 0;
+    const errs: number[] = [];
+    for (const p of ps) {
+      const y = Math.log(p.mcap_usd!);
+      const pred = f.a + f.b * Math.log(p.tvl_usd);
+      sse += (y - pred) ** 2;
+      sst += (y - my) ** 2;
+      errs.push(Math.abs(Math.exp(pred) / p.mcap_usd! - 1));
+    }
+    errs.sort((a, b) => a - b);
+    return { r2: sst > 0 ? 1 - sse / sst : 0, medErr: errs[Math.floor(errs.length / 2)]! };
+  };
+  const s1 = score(fitCurve(halves[0]), halves[1]);
+  const s2 = score(fitCurve(halves[1]), halves[0]);
+  let n = 0, eCurve = 0, eCat = 0, eBlend = 0;
+  for (const p of pts) {
+    if (p.category === null) continue;
+    const others = pts.filter((q) => q.category === p.category && q.slug !== p.slug)
+      .map((q) => q.mcap_usd! / q.tvl_usd);
+    if (others.length < 4) continue;
+    const cm = median(others);
+    const curve = Math.exp(fit.a + fit.b * Math.log(Math.max(p.tvl_usd, 1))) / Math.max(p.tvl_usd, 1);
+    const actual = p.mcap_usd! / p.tvl_usd;
+    eCurve += Math.abs(Math.log(curve / actual));
+    eCat += Math.abs(Math.log(cm / actual));
+    eBlend += Math.abs(Math.log(Math.sqrt(cm * curve) / actual));
+    n += 1;
+  }
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return {
+    comps: pts.length,
+    in_sample_r2: r3(fit.r2),
+    oos_r2_low: r3(Math.min(s1.r2, s2.r2)),
+    oos_r2_high: r3(Math.max(s1.r2, s2.r2)),
+    oos_median_abs_pct_err: r3((s1.medErr + s2.medErr) / 2),
+    ablation_n: n,
+    ablation_curve: r3(eCurve / n),
+    ablation_cat_median: r3(eCat / n),
+    ablation_blend: r3(eBlend / n),
+  };
 }
 
 export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
@@ -377,6 +479,49 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   scored.sort((x, y) => y.implied_value_usd - x.implied_value_usd || (x.slug < y.slug ? -1 : 1));
   scored.forEach((r, i) => { r.rank = i + 1; });
 
+  // Full accounting of the snapshot: every protocol lands in exactly one
+  // bucket, by the same tests that built the board.
+  let productExcluded = 0, extendedExcluded = 0;
+  for (const p of snapshot.protocols) {
+    if (!recordsNoToken(p)) continue;
+    if (isProductOfTradingToken(p)) { productExcluded += 1; continue; }
+    if (!watch.has(p.slug) && isExtendedProduct(p)) extendedExcluded += 1;
+  }
+  const accounting: Radar['accounting'] = {
+    total: snapshot.protocols.length,
+    board: scored.length,
+    live_token: live.length,
+    product_excluded: productExcluded,
+    extended_excluded: extendedExcluded,
+    other: snapshot.protocols.length - scored.length - live.length - productExcluded - extendedExcluded,
+  };
+
+  // Backtest band table: rows grouped by the odds they carried at the
+  // snapshot, with the curated post-snapshot events counted in.
+  const rowBySlug = new Map(scored.map((r) => [r.slug, r]));
+  const launchedSlugs = new Set(BACKTEST_LAUNCHED.map((e) => e.slug));
+  const bands: Radar['backtest']['bands'] = [];
+  for (const [lo, hi] of [[0, 0.2], [0.2, 0.4], [0.4, 0.6], [0.6, 0.8], [0.8, 1.01]] as const) {
+    const rs = scored.filter((r) => r.launch_odds !== null && r.launch_odds >= lo && r.launch_odds < hi);
+    bands.push({
+      lo, hi: Math.min(hi, 1), n: rs.length,
+      mean_odds: rs.length ? Math.round((rs.reduce((s, r) => s + r.launch_odds!, 0) / rs.length) * 1000) / 1000 : 0,
+      launched: rs.filter((r) => launchedSlugs.has(r.slug)).length,
+    });
+  }
+  const withRows = (es: BacktestEvent[]) => es.map((e) => {
+    const r = rowBySlug.get(e.slug);
+    return { slug: e.slug, name: r?.name ?? e.slug, date: e.date, odds: r?.launch_odds ?? null, detail: e.detail };
+  });
+  const backtest: Radar['backtest'] = {
+    checked: BACKTEST_CHECKED,
+    since: snapshot.as_of,
+    rows_checked: scored.length,
+    launched: withRows(BACKTEST_LAUNCHED),
+    pre_snapshot: withRows(BACKTEST_PRE_SNAPSHOT),
+    bands,
+  };
+
   const radar: Radar = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -396,6 +541,9 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     live: live
       .map((p) => ({ slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd! }))
       .sort((x, y) => y.mcap_usd - x.mcap_usd),
+    accounting,
+    validation: validationOf(live, fit),
+    backtest,
   };
   return { board: scored, radar };
 }
